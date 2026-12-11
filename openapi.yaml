@@ -1,0 +1,320 @@
+openapi: 3.1.0
+info:
+  title: Cointronix Screened Stablecoin Routing API
+  version: 1.0.0
+  description: >
+    Non-custodial stablecoin routing software interface API. Every quote and
+    transaction build screens both sender and recipient addresses with Eagle
+    Virtual Crypto Sanctions & Blacklist Check before returning routes or
+    unsigned transaction payloads. Built transfers include an Ed25519 signed
+    screening receipt verifiable against https://cointronix.com/.well-known/receipt-keys.json.
+    $0 Cointronix fee.
+  contact:
+    name: Cointronix
+    url: https://cointronix.com/api
+    email: support@cointronix.com
+  termsOfService: https://cointronix.com/terms
+
+servers:
+  - url: https://api.cointronix.com
+    description: Production API
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Server-side API key issued by Cointronix (sales@cointronix.com).
+
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: string
+        message:
+          type: string
+
+    QuoteRequest:
+      type: object
+      required:
+        - action
+        - src_chain_id
+        - dst_chain_id
+        - src_token
+        - dst_token
+        - amount_raw
+        - sender
+        - recipient
+      properties:
+        action:
+          type: string
+          enum: [swap_bridge, send]
+          description: Use `swap_bridge` for swaps or cross-network bridges, `send` for screened direct transfers.
+        src_chain_id:
+          type: string
+          example: "1"
+        dst_chain_id:
+          type: string
+          example: "8453"
+        src_token:
+          type: string
+          example: USDC
+        dst_token:
+          type: string
+          example: USDC
+        amount_raw:
+          type: string
+          description: Input amount in base token units (e.g. 6 decimals for USDC -> "1000000000" = 1,000 USDC).
+          example: "1000000000"
+        sender:
+          type: string
+          description: Sending address (EVM 0x, Solana base58, or Tron T-address).
+          example: "0x1111111111111111111111111111111111111111"
+        recipient:
+          type: string
+          description: Receiving address on the destination network.
+          example: "0x1111111111111111111111111111111111111111"
+        slippage_bps:
+          type: integer
+          minimum: 1
+          maximum: 500
+          description: Optional slippage tolerance in basis points (capped for same-peg stablecoins).
+        cctp_auto_delivery:
+          type: boolean
+          description: Optional override for Circle CCTP V2 automatic 1-step delivery (enabled by default where available).
+
+    QuoteOption:
+      type: object
+      properties:
+        id:
+          type: string
+        action_type:
+          type: string
+        provider:
+          type: string
+          enum: [circle_cctp_v2, across, kyberswap, lifi, near_intents, direct_transfer]
+        provider_label:
+          type: string
+        recommended:
+          type: boolean
+        badge:
+          type: string
+        amount_in_raw:
+          type: string
+        amount_out_raw:
+          type: string
+        min_amount_out_raw:
+          type: string
+        amount_in_usd:
+          type: number
+        amount_out_usd:
+          type: number
+        estimated_seconds:
+          type: integer
+        network_gas_usd:
+          type: number
+        protocol_fee_usd:
+          type: number
+        cointronix_fee_bps:
+          type: integer
+          example: 0
+        cointronix_fee_usd:
+          type: number
+          example: 0
+        router_contract:
+          type: string
+        approval_spender:
+          type: string
+        cctp_auto_delivery:
+          type: boolean
+
+    QuoteResponse:
+      type: object
+      properties:
+        quote_id:
+          type: string
+        screening:
+          type: object
+          description: Live Eagle Virtual Crypto Sanctions & Blacklist Check results for sender and recipient addresses.
+        quotes:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuoteOption"
+
+    BuildTxRequest:
+      allOf:
+        - $ref: "#/components/schemas/QuoteRequest"
+        - type: object
+          required:
+            - selected_option
+          properties:
+            selected_option:
+              $ref: "#/components/schemas/QuoteOption"
+
+    UnsignedEVM:
+      type: object
+      properties:
+        chain_id:
+          type: string
+        to:
+          type: string
+        data:
+          type: string
+        value:
+          type: string
+        gas_limit:
+          type: string
+
+    BuildTxResponse:
+      type: object
+      properties:
+        screening:
+          type: object
+        provider:
+          type: string
+        router_to:
+          type: string
+        approve_reset_tx:
+          $ref: "#/components/schemas/UnsignedEVM"
+        approve_tx:
+          $ref: "#/components/schemas/UnsignedEVM"
+        execute_evm:
+          $ref: "#/components/schemas/UnsignedEVM"
+        execute_solana:
+          type: object
+        execute_tron:
+          type: object
+        amount_out_raw:
+          type: string
+        min_amount_out_raw:
+          type: string
+        receipt:
+          type: string
+          description: Canonical JSON screening receipt signed with Ed25519.
+        receipt_sig:
+          type: string
+          description: Base64-encoded Ed25519 signature over the exact UTF-8 bytes of `receipt`.
+
+paths:
+  /v1/health:
+    get:
+      summary: Service liveness and loaded catalog counts
+      responses:
+        "200":
+          description: Healthy service metadata
+
+  /v1/stats:
+    get:
+      summary: Live Eagle Virtual Crypto Sanctions & Blacklist Check coverage totals
+      responses:
+        "200":
+          description: Live coverage metrics (`chains_checked`, `coins`, `events`, `restricted_usd_cents_total`)
+
+  /v1/tokens:
+    get:
+      summary: Verified stablecoin and native gas catalog
+      parameters:
+        - name: chain_id
+          in: query
+          schema:
+            type: string
+          example: "8453"
+        - name: popular
+          in: query
+          schema:
+            type: boolean
+        - name: cctp_only
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: Supported chains and vetted token deployments
+
+  /v1/allowlist:
+    get:
+      summary: Audited third-party settlement contract addresses
+      responses:
+        "200":
+          description: Allowlisted router/bridge contracts grouped by provider
+
+  /v1/quotes:
+    post:
+      summary: Screen addresses and fetch ranked stablecoin routes
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuoteRequest"
+      responses:
+        "200":
+          description: Ranked quotes with address screening summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QuoteResponse"
+        "403":
+          description: Missing API key (`api_key_or_web_session_required`) or address restricted by screening
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "503":
+          description: Screening or valuation temporarily unavailable (fail-closed)
+
+  /v1/tx/build:
+    post:
+      summary: Re-screen addresses, build unsigned transaction(s), and issue signed screening receipt
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BuildTxRequest"
+      responses:
+        "200":
+          description: Unsigned transaction payload(s) plus Ed25519 signed screening receipt
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BuildTxResponse"
+        "403":
+          description: Missing API key, restricted address, or unsupported API-key route
+        "409":
+          description: Fresh provider output moved below quoted floor (`price_moved`)
+        "503":
+          description: Screening or receipt storage unavailable (fail-closed)
+
+  /v1/tx/{srcChain}/{txHash}:
+    get:
+      summary: Track live Circle CCTP V2 or cross-network settlement status
+      parameters:
+        - name: srcChain
+          in: path
+          required: true
+          schema:
+            type: string
+          example: "1"
+        - name: txHash
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: dst_chain
+          in: query
+          schema:
+            type: string
+        - name: provider
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Live on-chain and bridge protocol settlement state
